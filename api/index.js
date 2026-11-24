@@ -1,23 +1,16 @@
 import express from 'express';
 import cors from 'cors';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { db } from './db.js';
 
 const app = express();
 app.use(cors());           
-app.use(express.json()); 
-const FILE_KAPAL = new URL('./data/kapal.json', import.meta.url);
-const FILE_PELABUHAN = new URL('./data/pelabuhan.json', import.meta.url);
+app.use(express.json());  
 
-let kapal = JSON.parse(readFileSync(FILE_KAPAL, 'utf-8'));
-let pelabuhan = JSON.parse(readFileSync(FILE_PELABUHAN, 'utf-8'));
+const KOLOM_KAPAL = `id, nama, nama_inggris AS "namaInggris", kategori, ringkas, deskripsi,
+  panjang, kapasitas, propulsi, sistem_kontrol AS "sistemKontrol"`;
 
-function simpan(file, data) {
-  try {
-    writeFileSync(file, JSON.stringify(data, null, 2));
-  } catch {
-    console.log('File tidak bisa ditulis, perubahan hanya tersimpan sementara');
-  }
-}
+const KOLOM_PELABUHAN = `id, nama, kota, provinsi, pulau, jenis, pengelola, lat, lon, deskripsi,
+  kapal_umum AS "kapalUmum"`;
 
 function buatId(teks) {
   return String(teks)
@@ -28,158 +21,177 @@ function buatId(teks) {
 }
 
 app.get('/', (req, res) => {
-  res.json({ nama: 'SeaLog API', versi: '1.0.0' });
+  res.json({ nama: 'SeaLog API', versi: '2.0.0', database: 'PostgreSQL (Neon)' });
 });
 
-app.get('/api/kapal', (req, res) => {
+
+app.get('/api/kapal', async (req, res) => {
   const { q, kategori } = req.query;
-  let hasil = kapal;
+  const kondisi = [];
+  const nilai = [];
 
   if (q) {
-    const kata = q.toLowerCase();
-    hasil = hasil.filter(
-      (k) =>
-        k.nama.toLowerCase().includes(kata) ||
-        k.kategori.toLowerCase().includes(kata) ||
-        (k.namaInggris ?? '').toLowerCase().includes(kata),
-    );
+    nilai.push(`%${q}%`);
+    kondisi.push(`(nama ILIKE $${nilai.length} OR nama_inggris ILIKE $${nilai.length} OR kategori ILIKE $${nilai.length})`);
   }
-
   if (kategori) {
-    hasil = hasil.filter((k) => k.kategori.toLowerCase() === kategori.toLowerCase());
+    nilai.push(kategori);
+    kondisi.push(`LOWER(kategori) = LOWER($${nilai.length})`);
   }
 
-  res.json({ total: hasil.length, data: hasil });
+  const where = kondisi.length ? `WHERE ${kondisi.join(' AND ')}` : '';
+  const { rows } = await db.query(`SELECT ${KOLOM_KAPAL} FROM kapal ${where} ORDER BY urutan`, nilai);
+  res.json({ total: rows.length, data: rows });
 });
 
-app.get('/api/kapal/:id', (req, res) => {
-  const item = kapal.find((k) => k.id === req.params.id);
-  if (!item) return res.status(404).json({ error: 'Kapal tidak ditemukan' });
-  res.json({ data: item });
+app.get('/api/kapal/:id', async (req, res) => {
+  const { rows } = await db.query(`SELECT ${KOLOM_KAPAL} FROM kapal WHERE id = $1`, [req.params.id]);
+  if (rows.length === 0) return res.status(404).json({ error: 'Kapal tidak ditemukan' });
+  res.json({ data: rows[0] });
 });
 
-app.post('/api/kapal', (req, res) => {
-  const { nama, kategori, ringkas } = req.body ?? {};
-  if (!nama || !kategori || !ringkas) {
+app.post('/api/kapal', async (req, res) => {
+  const k = req.body ?? {};
+  if (!k.nama || !k.kategori || !k.ringkas) {
     return res.status(400).json({ error: 'nama, kategori, dan ringkas wajib diisi' });
   }
 
-  const id = buatId(req.body.id || nama);
-  if (kapal.some((k) => k.id === id)) {
-    return res.status(409).json({ error: `id "${id}" sudah dipakai` });
+  const id = buatId(k.id || k.nama);
+  try {
+    const { rows } = await db.query(
+      `INSERT INTO kapal (id, nama, nama_inggris, kategori, ringkas, deskripsi, panjang, kapasitas, propulsi, sistem_kontrol)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING ${KOLOM_KAPAL}`,
+      [id, k.nama, k.namaInggris, k.kategori, k.ringkas, k.deskripsi, k.panjang, k.kapasitas, k.propulsi, k.sistemKontrol ?? []],
+    );
+    res.status(201).json({ data: rows[0] });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: `id "${id}" sudah dipakai` });
+    throw err;
   }
-
-  const baru = { ...req.body, id };
-  kapal.push(baru);
-  simpan(FILE_KAPAL, kapal);
-  res.status(201).json({ data: baru });
 });
 
-app.put('/api/kapal/:id', (req, res) => {
-  const index = kapal.findIndex((k) => k.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: 'Kapal tidak ditemukan' });
+app.put('/api/kapal/:id', async (req, res) => {
+  const lama = await db.query(`SELECT ${KOLOM_KAPAL} FROM kapal WHERE id = $1`, [req.params.id]);
+  if (lama.rows.length === 0) return res.status(404).json({ error: 'Kapal tidak ditemukan' });
 
-  kapal[index] = { ...kapal[index], ...req.body, id: req.params.id };
-  simpan(FILE_KAPAL, kapal);
-  res.json({ data: kapal[index] });
+  const k = { ...lama.rows[0], ...req.body };
+  const { rows } = await db.query(
+    `UPDATE kapal SET nama = $2, nama_inggris = $3, kategori = $4, ringkas = $5, deskripsi = $6,
+       panjang = $7, kapasitas = $8, propulsi = $9, sistem_kontrol = $10
+     WHERE id = $1
+     RETURNING ${KOLOM_KAPAL}`,
+    [req.params.id, k.nama, k.namaInggris, k.kategori, k.ringkas, k.deskripsi, k.panjang, k.kapasitas, k.propulsi, k.sistemKontrol],
+  );
+  res.json({ data: rows[0] });
 });
 
-app.delete('/api/kapal/:id', (req, res) => {
-  const ada = kapal.some((k) => k.id === req.params.id);
-  if (!ada) return res.status(404).json({ error: 'Kapal tidak ditemukan' });
-
-  kapal = kapal.filter((k) => k.id !== req.params.id);
-  simpan(FILE_KAPAL, kapal);
+app.delete('/api/kapal/:id', async (req, res) => {
+  const { rowCount } = await db.query('DELETE FROM kapal WHERE id = $1', [req.params.id]);
+  if (rowCount === 0) return res.status(404).json({ error: 'Kapal tidak ditemukan' });
   res.json({ pesan: 'Kapal berhasil dihapus' });
 });
 
-app.get('/api/pelabuhan', (req, res) => {
-  const { q, pulau, kapal: idKapal } = req.query;
-  let hasil = pelabuhan;
+
+app.get('/api/pelabuhan', async (req, res) => {
+  const { q, pulau, kapal } = req.query;
+  const kondisi = [];
+  const nilai = [];
 
   if (q) {
-    const kata = q.toLowerCase();
-    hasil = hasil.filter(
-      (p) =>
-        p.nama.toLowerCase().includes(kata) ||
-        p.kota.toLowerCase().includes(kata) ||
-        p.provinsi.toLowerCase().includes(kata),
-    );
+    nilai.push(`%${q}%`);
+    kondisi.push(`(nama ILIKE $${nilai.length} OR kota ILIKE $${nilai.length} OR provinsi ILIKE $${nilai.length})`);
   }
-
   if (pulau) {
-    hasil = hasil.filter((p) => p.pulau.toLowerCase() === pulau.toLowerCase());
+    nilai.push(pulau);
+    kondisi.push(`LOWER(pulau) = LOWER($${nilai.length})`);
+  }
+  if (kapal) {
+    nilai.push(kapal);
+    kondisi.push(`$${nilai.length} = ANY(kapal_umum)`);
   }
 
-  if (idKapal) {
-    hasil = hasil.filter((p) => (p.kapalUmum ?? []).includes(idKapal));
-  }
-
-  res.json({ total: hasil.length, data: hasil });
+  const where = kondisi.length ? `WHERE ${kondisi.join(' AND ')}` : '';
+  const { rows } = await db.query(`SELECT ${KOLOM_PELABUHAN} FROM pelabuhan ${where} ORDER BY urutan`, nilai);
+  res.json({ total: rows.length, data: rows });
 });
 
-app.get('/api/pelabuhan/:id', (req, res) => {
-  const item = pelabuhan.find((p) => p.id === req.params.id);
-  if (!item) return res.status(404).json({ error: 'Pelabuhan tidak ditemukan' });
-  res.json({ data: item });
+app.get('/api/pelabuhan/:id', async (req, res) => {
+  const { rows } = await db.query(`SELECT ${KOLOM_PELABUHAN} FROM pelabuhan WHERE id = $1`, [req.params.id]);
+  if (rows.length === 0) return res.status(404).json({ error: 'Pelabuhan tidak ditemukan' });
+  res.json({ data: rows[0] });
 });
 
-app.post('/api/pelabuhan', (req, res) => {
-  const { nama, kota, provinsi, pulau } = req.body ?? {};
-  if (!nama || !kota || !provinsi || !pulau) {
+app.post('/api/pelabuhan', async (req, res) => {
+  const p = req.body ?? {};
+  if (!p.nama || !p.kota || !p.provinsi || !p.pulau) {
     return res.status(400).json({ error: 'nama, kota, provinsi, dan pulau wajib diisi' });
   }
 
-  const id = buatId(req.body.id || nama);
-  if (pelabuhan.some((p) => p.id === id)) {
-    return res.status(409).json({ error: `id "${id}" sudah dipakai` });
+  const id = buatId(p.id || p.nama);
+  try {
+    const { rows } = await db.query(
+      `INSERT INTO pelabuhan (id, nama, kota, provinsi, pulau, jenis, pengelola, lat, lon, deskripsi, kapal_umum)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING ${KOLOM_PELABUHAN}`,
+      [id, p.nama, p.kota, p.provinsi, p.pulau, p.jenis, p.pengelola, p.lat, p.lon, p.deskripsi, p.kapalUmum ?? []],
+    );
+    res.status(201).json({ data: rows[0] });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: `id "${id}" sudah dipakai` });
+    throw err;
   }
-
-  const baru = { ...req.body, id };
-  pelabuhan.push(baru);
-  simpan(FILE_PELABUHAN, pelabuhan);
-  res.status(201).json({ data: baru });
 });
 
-app.put('/api/pelabuhan/:id', (req, res) => {
-  const index = pelabuhan.findIndex((p) => p.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: 'Pelabuhan tidak ditemukan' });
+app.put('/api/pelabuhan/:id', async (req, res) => {
+  const lama = await db.query(`SELECT ${KOLOM_PELABUHAN} FROM pelabuhan WHERE id = $1`, [req.params.id]);
+  if (lama.rows.length === 0) return res.status(404).json({ error: 'Pelabuhan tidak ditemukan' });
 
-  pelabuhan[index] = { ...pelabuhan[index], ...req.body, id: req.params.id };
-  simpan(FILE_PELABUHAN, pelabuhan);
-  res.json({ data: pelabuhan[index] });
+  const p = { ...lama.rows[0], ...req.body };
+  const { rows } = await db.query(
+    `UPDATE pelabuhan SET nama = $2, kota = $3, provinsi = $4, pulau = $5, jenis = $6, pengelola = $7,
+       lat = $8, lon = $9, deskripsi = $10, kapal_umum = $11
+     WHERE id = $1
+     RETURNING ${KOLOM_PELABUHAN}`,
+    [req.params.id, p.nama, p.kota, p.provinsi, p.pulau, p.jenis, p.pengelola, p.lat, p.lon, p.deskripsi, p.kapalUmum],
+  );
+  res.json({ data: rows[0] });
 });
 
-app.delete('/api/pelabuhan/:id', (req, res) => {
-  const ada = pelabuhan.some((p) => p.id === req.params.id);
-  if (!ada) return res.status(404).json({ error: 'Pelabuhan tidak ditemukan' });
-
-  pelabuhan = pelabuhan.filter((p) => p.id !== req.params.id);
-  simpan(FILE_PELABUHAN, pelabuhan);
+app.delete('/api/pelabuhan/:id', async (req, res) => {
+  const { rowCount } = await db.query('DELETE FROM pelabuhan WHERE id = $1', [req.params.id]);
+  if (rowCount === 0) return res.status(404).json({ error: 'Pelabuhan tidak ditemukan' });
   res.json({ pesan: 'Pelabuhan berhasil dihapus' });
 });
 
-function hitung(daftar, field) {
-  const hasil = {};
-  for (const item of daftar) {
-    hasil[item[field]] = (hasil[item[field]] ?? 0) + 1;
-  }
-  return hasil;
-}
+app.get('/api/statistik', async (req, res) => {
+  const kategori = await db.query(
+    'SELECT kategori, COUNT(*)::int AS jumlah FROM kapal GROUP BY kategori ORDER BY MIN(urutan)',
+  );
+  const pulau = await db.query(
+    'SELECT pulau, COUNT(*)::int AS jumlah FROM pelabuhan GROUP BY pulau ORDER BY MIN(urutan)',
+  );
 
-app.get('/api/statistik', (req, res) => {
+  const kategoriKapal = Object.fromEntries(kategori.rows.map((r) => [r.kategori, r.jumlah]));
+  const pulauPelabuhan = Object.fromEntries(pulau.rows.map((r) => [r.pulau, r.jumlah]));
+
   res.json({
     data: {
-      totalKapal: kapal.length,
-      totalPelabuhan: pelabuhan.length,
-      kategoriKapal: hitung(kapal, 'kategori'),
-      pulauPelabuhan: hitung(pelabuhan, 'pulau'),
+      totalKapal: kategori.rows.reduce((n, r) => n + r.jumlah, 0),
+      totalPelabuhan: pulau.rows.reduce((n, r) => n + r.jumlah, 0),
+      kategoriKapal,
+      pulauPelabuhan,
     },
   });
 });
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Endpoint tidak ada' });
+});
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Terjadi kesalahan di server' });
 });
 
 const PORT = process.env.PORT || 3000;

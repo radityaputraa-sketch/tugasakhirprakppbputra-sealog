@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react';
 
-// Alamat API dari file .env. Kalau tidak ada, pakai localhost.
 export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
-/**
- * Hook untuk mengambil data dari API.
- * Contoh pemakaian: const { data, loading, error } = useFetch('/api/kapal');
- */
 export function useFetch(path) {
   const [data, setData] = useState(null);       // hasil dari API
   const [loading, setLoading] = useState(true); // sedang memuat?
