@@ -53,7 +53,7 @@ export default function Tentang() {
       <section className="block">
         <h2 className="block-title">
           <span>Tentang aplikasi</span>
-          <span className="mono small muted">v1.0.0</span>
+          <span className="mono small muted">v2.0.0</span>
         </h2>
         <p className="prose">
           SeaLog adalah katalog saku tentang jenis-jenis kapal dan pelabuhan di Indonesia. Setiap jenis kapal dilengkapi
@@ -75,9 +75,9 @@ export default function Tentang() {
         </div>
         <code className="api-url">{API_URL}</code>
         <ul className="stack mono small">
-          <li>Frontend · React + Vite</li>
-          <li>Backend · Node.js + Express</li>
-          <li>Data · JSON, diakses lewat REST API</li>
+          <li>Frontend : React + Vite</li>
+          <li>Backend : Node.js + Express</li>
+          <li>Database : PostgreSQL (Neon)</li>
         </ul>
       </section>
     </div>
