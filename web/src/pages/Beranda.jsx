@@ -48,6 +48,13 @@ export default function Beranda() {
       </section>
 
       {statistik.error && <ErrorBox pesan={statistik.error} onCobaLagi={statistik.muatUlang} />}
+      <Link to="/terdekat" className="cta-terdekat">
+  <span>
+    <b>Cari yang terdekat</b>
+    <span className="muted small">Pelabuhan dan kapal di sekitarmu</span>
+  </span>
+  <IconChevron />
+</Link>
 
       {kapalHariIni && (
         <section className="block">

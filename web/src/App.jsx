@@ -9,6 +9,7 @@ import PelabuhanList from './pages/PelabuhanList.jsx';
 import PelabuhanDetail from './pages/PelabuhanDetail.jsx';
 import Simpan from './pages/Simpan.jsx';
 import Tentang from './pages/Tentang.jsx';
+import Terdekat from './pages/Terdekat.jsx';
 
 // Setiap pindah halaman, gulir kembali ke paling atas
 function ScrollToTop() {
@@ -32,6 +33,7 @@ export default function App() {
           <Route path="/pelabuhan/:id" element={<PelabuhanDetail />} />
           <Route path="/simpan" element={<Simpan />} />
           <Route path="/tentang" element={<Tentang />} />
+          <Route path="/terdekat" element={<Terdekat />} />
           <Route
             path="*"
             element={
