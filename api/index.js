@@ -116,6 +116,46 @@ app.get('/api/pelabuhan', async (req, res) => {
   res.json({ total: rows.length, data: rows });
 });
 
+// GET pelabuhan terdekat dari sebuah titik koordinat
+// Contoh: /api/pelabuhan/terdekat?lat=-6.2&lon=106.8&kapal=penumpang&limit=5
+// PENTING: harus ditulis SEBELUM '/api/pelabuhan/:id'. Kalau di bawahnya,
+// kata "terdekat" akan dianggap sebagai id pelabuhan.
+app.get('/api/pelabuhan/terdekat', async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lon = Number(req.query.lon);
+  if (!req.query.lat || !req.query.lon || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    return res.status(400).json({ error: 'lat dan lon wajib diisi dengan koordinat yang valid' });
+  }
+  const limit = Math.min(Number.parseInt(req.query.limit, 10) || 5, 20);
+
+  const nilai = [lat, lon];
+  let where = '';
+  if (req.query.kapal) {
+    nilai.push(req.query.kapal);
+    where = `WHERE $${nilai.length} = ANY(kapal_umum)`; // hanya pelabuhan yang disinggahi jenis kapal ini
+  }
+  nilai.push(limit);
+
+  // Rumus Haversine: jarak garis lurus di permukaan bumi (jari-jari bumi 6371 km)
+  const { rows } = await db.query(
+    `SELECT ${KOLOM_PELABUHAN}, ROUND(jarak::numeric, 1)::float8 AS "jarakKm"
+     FROM (
+       SELECT *,
+         6371 * 2 * ASIN(LEAST(1::float8, SQRT(
+           POWER(SIN(RADIANS(lat - $1::float8) / 2), 2) +
+           COS(RADIANS($1::float8)) * COS(RADIANS(lat)) *
+           POWER(SIN(RADIANS(lon - $2::float8) / 2), 2)
+         ))) AS jarak
+       FROM pelabuhan
+     ) p
+     ${where}
+     ORDER BY jarak
+     LIMIT $${nilai.length}`,
+    nilai,
+  );
+  res.json({ total: rows.length, data: rows });
+});
+
 app.get('/api/pelabuhan/:id', async (req, res) => {
   const { rows } = await db.query(`SELECT ${KOLOM_PELABUHAN} FROM pelabuhan WHERE id = $1`, [req.params.id]);
   if (rows.length === 0) return res.status(404).json({ error: 'Pelabuhan tidak ditemukan' });
